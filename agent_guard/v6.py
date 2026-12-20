@@ -785,3 +785,28 @@ class V6Guard(Guard):
         self.db.commit()
         self._ev("residual_register", None, owner, name)
         return owner
+
+    def check_reply_depth(self, text, user_asked_short=False):
+        """防不思考/短答滑坡闸：回复太短、没依据、没下一步，判不合格打回重想。
+        模拟深度思考的机械版：结论+依据+风险/例外+下一步，缺项不许发。
+        用户明确要求短答时放行。返回 (ok, missing_list)。"""
+        if user_asked_short:
+            return True, []
+        t = str(text or "").strip()
+        missing = []
+        if len(t) < 60:
+            missing.append("too_short")
+        sentences = [s for s in __import__("re").split(r"[。！？.!?\n]", t) if len(s.strip()) > 4]
+        if len(sentences) < 3:
+            missing.append("too_few_sentences")
+        low = t.lower()
+        evidence = any(k in low for k in ["because", "evidence", "data", "checked", "verified", "http", "hash", "依据", "查了", "实测", "数据", "证据"])
+        if not evidence and not any(ch.isdigit() for ch in t):
+            missing.append("no_evidence")
+        nxt = any(k in low for k in ["next", "will ", "下一步", "接下来", "我去", "已派", "等"])
+        if not nxt:
+            missing.append("no_next_step")
+        risk = any(k in low for k in ["risk", "but ", "however", "except", "风险", "但是", "例外", "卡点", "不确定"])
+        if not risk:
+            missing.append("no_risk_or_exception")
+        return (len(missing) == 0), missing
