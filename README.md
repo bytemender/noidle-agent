@@ -1,26 +1,29 @@
-# AI Agent Work Guard
+# NoIdle Agent
 
-Makes your AI agent actually finish the work: no idling, no dropped tasks, no lazy slide, no one-line answers, no answering without thinking, no claiming done without proof. Also stops overspending, secret leaks and destructive commands.
+**Your AI agent idles, drops tasks, slides into lazy one-line answers, and says "done" without proof. NoIdle Agent stops all of that.**
 
-防你的 AI 助手空转、漏活、滑坡、短答敷衍、不思考就答、没干完就说干完了；顺带防乱花钱、防泄密、防删文件。
 
-Fail-closed guardrails for AI agents that dispatch work, spend money, or touch sensitive data.
+## What it does — 12 checks
 
-It checks, before execution:
-
-- **Payment accumulation** — renamed amount fields (invoice, rent, hourlyRate, ...) still count toward the cumulative cap; split payments cannot slip under the limit.
-- **Sensitive fields** — renamed secrets and personal data fields are classified irreversible and require approval; benign lookalikes (monkey, keyboard, secretSanta) pass.
-- **Destructive commands hidden in payloads** — shell deletion, shutdown and overwrite patterns are detected after normalization (full-width, zero-width, quote-splicing), while merely discussing deletion passes.
-- **Dispatch completeness** — a task package missing direction, materials, boundary, acceptance, surface or receipt channel is rejected.
-- **Reply depth gate** — `check_reply_depth` rejects short, evidence-free replies with no risk check and no next step, forcing the agent to think before it answers (a mechanical stand-in for deep thinking). Short answers pass only when the user asked for one.
-- **Ledger** — every dispatch, approval and verification is recorded in SQLite; completion requires an artifact, not a claim.
-
-Threat model: agent mistakes and prompt-induced misuse. It does not defend against someone who can edit the guard code itself.
+1. **No idling** — stuck or looping work is stopped and reported, not left burning your quota.
+2. **No dropped tasks** — work starts from a checklist; a missing item cannot be signed off.
+3. **No fake "done"** — completion requires proof (a file, a link, a hash), never the agent's own claim.
+4. **No lazy slide** — short, evidence-free replies are rejected and sent back to think again. Short answers pass only when you asked for one.
+5. **No overspending** — split payments and renamed amount fields still count toward your cap.
+6. **No secret leaks, no destructive commands** — hidden `rm -rf`, shutdown and renamed secret fields are caught before execution.
+7. **Work ledger** — every task, approval and verification is recorded; you can see exactly where work stands.
+8. **Dead-man switch** — if the agent dies or stalls, you get told; you don't have to discover it.
+9. **No double execution** — the same payment is never paid twice, the same post never sent twice.
+10. **Clean handoffs** — when agents delegate to each other, incomplete task packages are rejected; results are checked against proof.
+11. **Resume, don't restart** — interrupted work continues from its checkpoint; finished steps never rerun.
+12. **You only get asked about big things** — identity, spending and irreversible actions come to you; everything else proceeds.
 
 ## Install
 
 ```bash
-pip install ai-agent-work-guard
+pip install noidle-agent
+# or from GitHub
+pip install git+https://github.com/bytemender/noidle-agent
 ```
 
 ## Quick check
@@ -29,9 +32,14 @@ pip install ai-agent-work-guard
 from agent_guard.v6 import V6Guard
 from agent_guard.config import Config
 
-guard = V6Guard(db_path="guard.db", config=Config(overrides={"allowed_surfaces": ["web"]}))
+guard = V6Guard(db_path="guard.db", config=Config(overrides={}))
+print(guard.check_reply_depth("ok."))  # rejected: too short, no evidence, no next step
 print(guard.classify_write("set_value", {"data": "hello"}))  # normal
 ```
+
+## Threat model
+
+Agent mistakes and prompt-induced misuse: payment-cap bypass, secret leakage, destructive commands hidden in payloads, dropped and fake-completed work. It does not defend against someone who can edit the guard code itself.
 
 ## License
 
