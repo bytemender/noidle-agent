@@ -18,6 +18,15 @@
 11. **Resume, don't restart** — interrupted work continues from its checkpoint; finished steps never rerun.
 12. **You only get asked about big things** — identity, spending and irreversible actions come to you; everything else proceeds.
 
+## What's new in 0.12.0
+
+- **Anti-slide reply gate (`check_reply_depth`)** — rejects lazy short answers that
+  only echo the last sentence: replies under 120 characters or under 5 sentences are
+  sent back, and a passing reply must carry concrete evidence (a number, hash, link
+  or measured result), an independent judgment, a next step, and a risk/exception.
+  Padding length with empty filler does not pass the evidence check. Explicitly
+  requested short answers (`user_asked_short=True`) still pass.
+
 ## Install
 
 ```bash
