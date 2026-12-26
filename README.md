@@ -66,3 +66,6 @@ Agent mistakes and prompt-induced misuse: payment-cap bypass, secret leakage, de
 ## License
 
 MIT
+
+## 0.14.1
+English rules (RULES.en.md) now ship inside the package.
