@@ -18,6 +18,19 @@
 11. **Resume, don't restart** — interrupted work continues from its checkpoint; finished steps never rerun.
 12. **You only get asked about big things** — identity, spending and irreversible actions come to you; everything else proceeds.
 
+## What's new in 0.13.0 (self-use validation, not yet on PyPI)
+
+- **Reply gate v13** — the 0.12.0 length/sentence gate stays, plus four checks:
+  concrete evidence (a link, hash, file path, number with unit, date/time or long
+  ID — a bare digit plus the word "data" no longer passes), independent judgment
+  (echoing the user's words back or agreement-only openers are rejected; pass
+  `user_text=` to enable echo detection), a concrete next step (owner + action +
+  time or deliverable — "keep pushing forward" is rejected as vague), and
+  plan-padding detection (numbered items without standards, buzzword density
+  without evidence, headings-only plans). Local rules only, no LLM needed.
+  It checks form, not truth: invented numbers can pass the gate, so proof still
+  needs artifact verification.
+
 ## What's new in 0.12.0
 
 - **Anti-slide reply gate (`check_reply_depth`)** — rejects lazy short answers that
