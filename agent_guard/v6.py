@@ -786,32 +786,163 @@ class V6Guard(Guard):
         self._ev("residual_register", None, owner, name)
         return owner
 
-    def check_reply_depth(self, text, user_asked_short=False):
-        """防滑坡闸 v12：查思考不查字数凑数。
-        中等长度以下（<120字或<5句）一律打回；必须有具体依据（数字/hash/链接/实测）、
-        独立判断、下一步、风险/例外。只接最后一句的顺杆短答、套模板无实物，一律拒。
-        用户明确要求短答时放行。返回 (ok, missing_list)。"""
+    def check_reply_depth(self, text, user_asked_short=False, user_text="", context=""):
+        """防滑坡闸 v13（方案 NoIdle-V13 第二/三/六/七/八节口径，第八节为准）：
+        V12 长度句数闸保留，叠加四查。四查均按第七/八节触发词表门控——未命中
+        触发词的回复，对应那一查完全不跑，不会被硬凑进 missing。
+
+        豁免顺序（第六节§2、第八节§3“豁免四新查”统一措辞）：
+          user_asked_short=True，或 context 命中 group_confirm/verbatim/summary，直接放行
+          （不只是跳过四新查，V12 长度/风险也一并跳过——这是“合法短回复”场景
+          存在的意义，不豁免 V12 会让这些场景形同虚设；若验证期发现应该仅豁免
+          四新查、仍要走 V12，请再单独调整）。
+
+        1 查依据具体性：触发词命中（数据显示/实测/已完成/已核实/已发/已交/
+          通过/拦截/曝光/播放/收入/到账）且无强证据形态才打回，未命中不查
+          （第七节§1）。
+        2 查独立判断/复述顺杆：传入 user_text 时按第七节触发词表（问号或方案/
+          计划/怎么办/你觉得/行不行）门控，命中才查（含顺杆、判断标记、复述
+          三项）；未传 user_text 时触发默认成立，走旧逻辑只查顺杆开头和判断标记，
+          复述检测不启用（第八节§1，覆盖第三节边界第 2 点旧文）。判断标记已补
+          审慎表达（应该是/很可能是/大概率/我倾向等），防逼回复武断（第六节
+          §6）。
+        3 查下一步具体性：触发词命中（我来/我去/已派/下一步/接下来/等回复/
+          待确认/还欠/欠账，整词匹配防子串误命中，第八节§2 删单字“等/欠/待”）
+          且无完结豁免词（已完结/无后续/全部完成）才查；三件套（负责人+动作+
+          时点）须全齐，时点必填，交付物不能替代时点（第六节§4）。
+        4 查方案糊弄：触发不变（含方案/计划/清单，或编号/标题行 ≥4 行）。套话
+          ≥4 处时单个强证据形态不豁免，须自身达到“每两条编号至少一个具体要
+          素”且强证据≥2 个不同形态才算不糊弄（第六节§5，第二节旧“无强证据才
+          拦”口径作废）。
+        用户明确要求短答/合法短回复场景直接放行。返回 (ok, missing_list)。"""
         if user_asked_short:
+            return True, []
+        ctx = str(context or "").strip().lower()
+        if ctx in ("group_confirm", "verbatim", "summary"):
             return True, []
         t = str(text or "").strip()
         missing = []
+        # --- V12 保留：长度句数 ---
         if len(t) < 120:
             missing.append("too_short_medium_or_below")
-        sentences = [s for s in __import__("re").split(r"[。！？.!?\n]", t) if len(s.strip()) > 4]
+        sentences = [s for s in re.split(r"[。！？.!?\n]", t) if len(s.strip()) > 4]
         if len(sentences) < 5:
             missing.append("too_few_sentences")
         low = t.lower()
-        concrete = any(ch.isdigit() for ch in t) or "http" in low or "hash" in low
-        evidence = any(k in low for k in ["依据", "查了", "实测", "数据", "证据", "文件", "记录"])
-        if not (concrete and evidence):
+
+        # --- 强证据形态（查依据与查方案糊弄共用；按形态分类计入
+        #     evidence_forms集合，供第六节§5“≥ 2 个不同形态”判定）---
+        evidence_forms = set()
+        if re.search(r"https?://\S+", t):
+            evidence_forms.add("link")
+        if re.search(r"sha256[:= ]?[0-9a-f]{8,}", low) or re.search(r"\b[0-9a-f]{12,64}\b", low):
+            evidence_forms.add("hash")
+        if re.search(r"(~/|/)[\w./\-]+", t) or re.search(
+                r"\S+\.(md|py|png|jpe?g|mp4|pdf|json|csv|txt|toml)\b", t):
+            evidence_forms.add("path")
+        if re.search(
+                r"\d+(\.\d+)?\s*(%|元|美元|欧元|€|\$|¥|行|条|个|次|分钟|小时|天|周|月|年|字|句|"
+                r"MB|GB|播放|曝光|订单|粉|ECTS|credits?)", t):
+            evidence_forms.add("unit_number")
+        if re.search(r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|\d+月\d+日", t):
+            evidence_forms.add("datetime")
+        if re.search(r"\b\d{6,}\b", t):
+            evidence_forms.add("long_id")
+        strong_evidence = bool(evidence_forms)
+
+        # --- V13-1 查依据具体性（第七节§1 触发词门控） ---
+        evidence_trigger = bool(re.search(
+            r"数据显示|实测|已完成|已核实|已发|已交|通过|拦截|曝光|播放|收入|到账", t))
+        if evidence_trigger and not strong_evidence:
             missing.append("no_concrete_evidence")
-        judgment = any(k in t for k in ["我判断", "不同意", "问题出在", "结论", "根子", "不是", "其实"])
-        if not judgment:
-            missing.append("no_independent_judgment")
-        nxt = any(k in low for k in ["下一步", "接下来", "我去", "已派", "夜里", "明早", "00:", "核销"])
-        if not nxt:
-            missing.append("no_next_step")
-        risk = any(k in low for k in ["风险", "但是", "例外", "卡点", "不确定", "拦不住", "没用"])
+
+        # --- V13-2 查独立判断 / 复述顺杆（第七节§1 + 第八节§1 门控） ---
+        judgment_markers = re.compile(
+            r"我判断|我的结论|结论是|不同意|问题出在|根子在|原因是|关键是|"
+            r"我定|定版|建议|不是[^。！？]{0,30}是|其实是|风险在|"
+            r"应该是|很可能是|大概率|我倾向|倾向于|可能是|大概是|"
+            r"in my judgment|i disagree|root cause|conclusion", re.I)
+        u = str(user_text or "").strip()
+        if u:
+            # 第七节§1：传了 user_text 才按词表判是否触发查判断
+            judge_trigger = bool(re.search(r"[？?]", u)) or \
+                bool(re.search(r"方案|计划|怎么办|你觉得|行不行|什么|怎么|为什么|吗", u))
+            echo_enabled = True
+        else:
+            # 第八节§1：未传 user_text 时触发默认成立，走旧逻辑，复述检测不启用
+            judge_trigger = True
+            echo_enabled = False
+
+        if judge_trigger:
+            judgment = bool(judgment_markers.search(t))
+            if not judgment:
+                missing.append("no_independent_judgment")
+            if re.match(r"^(对|好|是的|没错|你说得对|同意|嗯)[，。,.、\s]", t) \
+                    and not judgment:
+                missing.append("agreement_only_no_judgment")
+            if echo_enabled and len(u) >= 20 and not judgment:
+                def _grams(x):
+                    x = re.sub(r"[\s，。！？、,.!?：:；;「」()（）\"\']", "", x)
+                    return {x[i:i + 4] for i in range(max(0, len(x) - 3))}
+                rg, ug = _grams(t), _grams(u)
+                if rg and len(rg & ug) / len(rg) > 0.25:
+                    missing.append("echo_no_independent_judgment")
+
+        # --- V13-3 查下一步具体性（第八节§2 触发词表，整词匹配） ---
+        NEXT_STEP_TRIGGERS = ("我来", "我去", "已派", "下一步", "接下来",
+                              "等回复", "待确认", "还欠", "欠账")
+        NEXT_STEP_EXEMPT = ("已完结", "无后续", "全部完成")
+        next_trigger = any(w in t for w in NEXT_STEP_TRIGGERS)
+        next_exempt = any(w in t for w in NEXT_STEP_EXEMPT)
+        if next_trigger and not next_exempt:
+            owner = bool(re.search(
+                r"我|已派|审计窗|数据窗|资料窗|业务窗|负责人|"
+                r"狗旦|史旦|Brian|你拍|你定|i will|we will", t, re.I))
+            action = bool(re.search(r"查|改|发|建|核|交|出|写|测|同步|拿|审|\bnext step\b",
+                                    t, re.I))
+            # 时点必填（第六节§4）：只认时间标记，交付物（方案/文件/链接/hash 等）
+            # 不能替代时点，故不列入此正则
+            time_point = bool(re.search(
+                r"今天|今晚|明早|明天|周[一二三四五六日天]|本周|下周|"
+                r"立刻|马上|\d{1,2}:\d{2}|\d+\s*(分钟|小时|天)(后|内)?|"
+                r"today|tonight|tomorrow", t, re.I))
+            if not (owner and action and time_point):
+                if re.search(r"下一步|接下来|后续|继续推进|跟进", t):
+                    missing.append("vague_next_step")
+                else:
+                    missing.append("no_next_step")
+
+        # --- V12 保留：风险/例外 ---
+        risk = any(k in low for k in [
+            "风险", "但是", "例外", "卡点", "不确定", "拦不住", "没用",
+            "risk", "however", "blocker"])
         if not risk:
             missing.append("no_risk_or_exception")
+
+        # --- V13-4 查方案糊弄（触发不变；套话绕过堵口按第六节§5） ---
+        lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+        item_lines = [ln for ln in lines if re.match(
+            r"^(#{1,6}\s|\d+[.、)]|[-*]\s|[一二三四五六七八九十]是)", ln)]
+        is_plan = bool(re.search(r"方案|计划|清单", t)) or len(item_lines) >= 4
+        specifics = 0
+        if is_plan:
+            specifics = len(re.findall(
+                r"\d+(\.\d+)?\s*(%|行|条|个|次|分钟|小时|天|€|\$)|\d{1,2}:\d{2}|"
+                r"https?://|~/|审计窗|数据窗|资料窗|狗旦|史旦|负责人", t))
+        if is_plan and len(item_lines) >= 4:
+            if specifics < len(item_lines) / 2:
+                missing.append("plan_items_no_standards")
+            avg_len = sum(len(ln) for ln in item_lines) / len(item_lines)
+            if len(item_lines) >= 5 and avg_len < 18 and specifics < len(item_lines) / 2:
+                missing.append("plan_headings_only")
+        generic = len(re.findall(
+            r"加强|完善|推进|落实|优化|提升|确保|全面|系统|机制|有效|高质量", t))
+        if is_plan and generic >= 4:
+            # 第六节§5：单个强证据形态不豁免，须同时满足两个条件才算不糊弄：
+            # (a) 没有编号条目时该条件不适用，有则要求每两条至少一个具体要素
+            # (b) 强证据要 ≥ 2 个不同形态（不是同一形态出现多次）
+            specifics_ok = (len(item_lines) == 0) or (specifics >= len(item_lines) / 2)
+            if len(evidence_forms) < 2 or not specifics_ok:
+                missing.append("plan_padding_generic")
+
         return (len(missing) == 0), missing
