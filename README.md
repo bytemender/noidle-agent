@@ -67,5 +67,13 @@ Agent mistakes and prompt-induced misuse: payment-cap bypass, secret leakage, de
 
 MIT
 
+## 0.15.0
+
+- Count evidence (e.g. "3 items done") must be corroborated by the log. If the log is missing, the claim is held pending: `block=true, pending=true, missing="log"`; done and running claims do not pass until the log is supplied and re-evaluation passes. Pending does not count as a pass or a consecutive block and does not trigger the cheer card. A log that contradicts the count blocks. Non-pending results carry `pending=false`.
+- Log verification proves consistency, not truth: a log can be forged, so a matching log only shows the claim agrees with the log supplied.
+- Real file paths containing spaces are now recognised; a directory no longer counts as file evidence; a count must match as a whole number ("3" does not match inside "13").
+- Path evidence freshness: when `task_started_at` is supplied, the evidence file must be newer than the task start. A supplied but unparseable `task_started_at` blocks as invalid; only omitting it skips the freshness check. Naive ISO timestamps are treated as UTC; pass timezone-aware timestamps.
+- Counter state now lives in the user state directory instead of the package directory (`NOIDLE_STATE_FILE` or the `state_file` argument overrides it; legacy package-dir state is migrated once and left in place). Every `evaluate_v14` result carries `state_persisted`: `true` when counters were written to disk, `false` when the state file is unwritable and counters are kept in memory for this process only. `state_persisted: false` never changes the block/pending decision; it only means consecutive-block counts reset on process restart. Callers that only read `block` can ignore it.
+
 ## 0.14.1
 English rules (RULES.en.md) now ship inside the package.
